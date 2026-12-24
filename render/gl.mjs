@@ -79,17 +79,4 @@ vec3 comet(float x,float light){
   c=mix(c,vec3(.98,.13,.42),smoothstep(.45,1.15,x));c=mix(c,vec3(.42,.12,1.),smoothstep(1.1,2.,x));c=mix(c,vec3(.05,.25,.95),smoothstep(1.9,3.,x));
   return c*exp(-max(x,0.)*.72)*smoothstep(-.1,.05,x);
 }
-// A dark studio with a few long soft boxes; one of them drifts across once per loop.
-vec3 room(vec3 d,float t,float light){
-  float turn=atan(d.x,d.z)/TAU,up=d.y;
-  float drift=fract(turn-t+.5)-.5;
-  vec3 night=vec3(.03,.036,.05)+vec3(.10,.12,.16)*smoothstep(-.3,1.,up);
-  night+=vec3(1.9,2.,2.2)*smoothstep(.62,.7,up)*smoothstep(.97,.9,up)*smoothstep(.36,.2,abs(turn));
-  night+=vec3(3.4,3.3,3.2)*smoothstep(.028,.012,abs(drift))*smoothstep(-.55,-.2,up)*smoothstep(.75,.4,up);
-  night+=vec3(.55,.7,1.)*smoothstep(.05,.02,abs(abs(turn)-.27))*smoothstep(-.8,.1,up);
-  vec3 day=mix(vec3(.18,.19,.23),vec3(1.05),smoothstep(-.5,.75,up));
-  day+=1.6*smoothstep(.028,.012,abs(drift))*smoothstep(-.6,-.2,up)*smoothstep(.8,.4,up);
-  day*=1.-.88*smoothstep(.055,.03,abs(abs(turn)-.2));day+=1.2*smoothstep(.6,.72,up);
-  return mix(night,day,light);
-}
 `;
