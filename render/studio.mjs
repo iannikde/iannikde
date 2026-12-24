@@ -1,7 +1,7 @@
 // Renders a scene frame by frame on the GPU and writes a looping AVIF.
 //   node render/studio.mjs hero dark                 whole loop to assets/hero-dark.avif
 //   node render/studio.mjs hero dark --at 0.2 x.png  one frame to look at
-//   node render/studio.mjs medal:matrix dark      one of several from the same scene
+//   node render/studio.mjs medal:bolt dark        one of several from the same scene
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
