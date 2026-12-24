@@ -41,7 +41,10 @@ await new Promise((r) => server.once("listening", r));
 const chrome = await openChrome();
 try {
   const page = await chrome.page(`http://127.0.0.1:${server.address().port}/`);
-  await new Promise((r) => setTimeout(r, 300));
+  for (let i = 0; !(await page.run("document.title === 'studio' && document.readyState === 'complete'").catch(() => false)); i++) {
+    if (i > 200) throw new Error("page did not load");
+    await new Promise((r) => setTimeout(r, 100));
+  }
   await page.run(`(async () => { const { start } = await import("/${scene}.mjs"); window.draw = await start(${JSON.stringify(theme)}); })()`);
   for (const t of times) await page.run(`(async () => { await fetch("/frame", { method: "POST", body: await draw(${t}) }); })()`);
 } finally {
