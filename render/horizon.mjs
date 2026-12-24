@@ -1,16 +1,14 @@
 // A black hole rising over a night sea, typed in plain ASCII. Each cell gets the character whose shape fits best.
 import { studio, GLSL, PAGE } from "./gl.mjs";
+import { GRID, PICK, stamp, alphabet } from "./ascii.mjs";
 
 const COLS = 141, ROWS = 47, CELL = [12, 24]; // characters, and pixels per character
 const settings = { size: [COLS * CELL[0], ROWS * CELL[1]], seconds: 8, fps: 12, quality: 36, begin: 0.1 };
 export default settings;
 
-const GRID = [4, 8]; // how finely a character's shape is compared
-const GLYPHS = ["400", "700"].flatMap((weight) => Array.from({ length: 95 }, (_, i) => [String.fromCharCode(32 + i), weight]));
-
 export function start(theme) {
   const { program, texture, target, pass, pixels } = studio(...settings.size), light = theme === "light" ? 1 : 0;
-  const type = texture(0, 0, typeset(1)), shapes = texture(GLYPHS.length * GRID[0], GRID[1], shapesOf(typeset(4), 4));
+  const { type, shapes } = alphabet(texture, CELL);
   const scene = program(SCENE), match = program(MATCH), blur = program(BLUR), finish = program(FINISH);
   const view = target(COLS * GRID[0] * 2, ROWS * GRID[1] * 2), cells = target(COLS, ROWS), a = target(COLS * 2, ROWS * 4), b = target(COLS * 2, ROWS * 4);
   return (t) => {
@@ -21,25 +19,6 @@ export function start(theme) {
     pass(finish, null, { cells, type, halo: a, page: PAGE[theme], light });
     return pixels();
   };
-}
-
-// All characters in one row, each in its own cell.
-function typeset(scale) {
-  const [w, h] = CELL.map((n) => n * scale), sheet = new OffscreenCanvas(GLYPHS.length * w, h), g = sheet.getContext("2d");
-  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "alphabetic";
-  GLYPHS.forEach(([letter, weight], i) => {
-    g.save(); g.beginPath(); g.rect(i * w, 0, w, h); g.clip();
-    g.font = `${weight} ${h * 0.83}px Menlo, monospace`; g.fillText(letter, (i + 0.5) * w, h * 0.76); g.restore();
-  });
-  return sheet;
-}
-// How much ink each character has in each part of its cell, bottom row first.
-function shapesOf(sheet, scale) {
-  const [w, h] = CELL.map((n) => n * scale), [gx, gy] = GRID, bw = w / gx, bh = h / gy, { data } = sheet.getContext("2d").getImageData(0, 0, sheet.width, h);
-  const out = new Float32Array(GLYPHS.length * gx * gy * 4);
-  for (let y = 0; y < h; y++) for (let x = 0; x < sheet.width; x++)
-    out[((gy - 1 - Math.floor(y / bh)) * GLYPHS.length * gx + Math.floor(x / bw)) * 4] += data[(y * sheet.width + x) * 4 + 3] / 255 / bw / bh;
-  return out;
 }
 
 const SCENE = `
@@ -118,8 +97,8 @@ void main(){
 }`;
 
 const MATCH = `
-uniform sampler2D view,shapes;uniform float t,light;
-${GLSL}
+uniform sampler2D view;uniform float t,light;
+${GLSL}${PICK}
 void main(){
   vec2 cell_id=floor(gl_FragCoord.xy);ivec2 cell=ivec2(gl_FragCoord.xy)*ivec2(${GRID});float want[${GRID[0] * GRID[1]}];vec3 sum=vec3(0),raw=sum;float top=0.,ink=0.,mean_=0.;
   for(int i=0;i<${GRID[0] * GRID[1]};i++){
@@ -131,12 +110,7 @@ void main(){
   mean_/=${GRID[0] * GRID[1]}.;float keep=mix(step(hash(vec2(cell)*.37+2.),mean_*4.5)*step(.012,mean_),1.,max(smoothstep(.16,.26,mean_),smoothstep(3.,5.,top/max(mean_,1e-4))));
   // a little more contrast inside the cell, so edges pick slanted and curved characters
   for(int i=0;i<${GRID[0] * GRID[1]};i++)want[i]=top>0.?pow(want[i]/top,1.6)*top*keep:0.;
-  float best=1e9;int pick=0;
-  for(int g=0;g<${GLYPHS.length};g++){
-    float d=0.,mean=0.;
-    for(int i=0;i<${GRID[0] * GRID[1]};i++){float e=min(texelFetch(shapes,ivec2(g*${GRID[0]}+i%${GRID[0]},i/${GRID[0]}),0).r*2.05,1.)-want[i];d+=e*e;mean+=e;}
-    d+=mean*mean/${GRID[0] * GRID[1]}.*2.5;if(d<best){best=d;pick=g;}
-  }
+  int pick=closest(want);
   vec3 c=sum/${GRID[0] * GRID[1]}.;float m=max(c.r,max(c.g,c.b));
   if(light>.5){c=raw;m=max(c.r,max(c.g,c.b));}vec3 hue=m>0.?c/m:vec3(1);
   vec3 shown=light>.5?mix(mix(vec3(1),(.07+.83*pow(hue,vec3(1.25))),.35+.65*sat(top*1.2)),vec3(.10,.09,.14),sat(ink/${GRID[0] * GRID[1]}.*2.)):mix(srgb(hue*(.12+.95*m)),vec3(.27,.23,.38)+c*.9,sat(ink/${GRID[0] * GRID[1]}.*2.));
@@ -155,11 +129,10 @@ void main(){
 const BLUR = `uniform sampler2D image;uniform vec2 step_;
 void main(){vec3 s=vec3(0);float w=0.;for(int i=-12;i<=12;i++){float k=exp(-float(i*i)/50.);vec4 c=texture(image,uv+step_*float(i));s+=min(c.rgb,vec3(4))*(1.-c.a)*k;w+=k;}color=vec4(s/w,0);}`;
 
-const FINISH = `uniform sampler2D cells,type,halo;uniform vec3 page;uniform float light;
-${GLSL}
+const FINISH = `uniform sampler2D cells,halo;uniform vec3 page;uniform float light;
+${GLSL}${stamp(CELL)}
 void main(){
-  ivec2 p=ivec2(gl_FragCoord.xy),size=ivec2(${CELL});vec4 c=texelFetch(cells,p/size,0);
-  float ink=texelFetch(type,ivec2(int(c.a)*size.x+p.x%size.x,p.y%size.y),0).a;
+  vec4 c=texelFetch(cells,ivec2(gl_FragCoord.xy)/CELL,0);float ink=stamp(int(c.a));
   vec2 e=abs(uv-.5)*2.;float fade=pow(max(0.,1.-pow(e.x,4.)),1.5)*pow(max(0.,1.-pow(e.y,4.)),1.5);
   vec3 g=srgb(tone(texture(halo,uv).rgb*vec3(.13,.065,.11)*fade));
   vec3 back=light>.5?page:1.-(1.-page)*(1.-g*.8);

@@ -1,54 +1,64 @@
-// The line above the scene, in script. Once per loop the light of the scene runs through the ink.
+// The line above the scene: calligraphy, typed with the same characters as the scene below it.
 import { studio, GLSL, PAGE } from "./gl.mjs";
+import { GRID, PICK, stamp, alphabet } from "./ascii.mjs";
 
-const settings = { size: [1280, 400], seconds: 8, fps: 24, quality: 34, begin: 0.8 };
+const LINES = ["Und wenn du lange", "in einen Abgrund blickst,", "blickt der Abgrund", "auch in dich hinein."], NAME = "Friedrich Nietzsche";
+const COLS = 188, PITCH = 11, ROWS = LINES.length * PITCH + 5, CELL = [9, 18]; // characters, rows per line, and pixels per character
+const settings = { size: [COLS * CELL[0], ROWS * CELL[1]], seconds: 8, fps: 12, quality: 36, begin: 0.8 };
 export default settings;
 
-const LINES = ["Und wenn du lange in einen Abgrund blickst,", "blickt der Abgrund auch in dich hinein."], NAME = "Friedrich Nietzsche";
-
 export function start(theme) {
-  const [W, H] = settings.size, { program, texture, target, pass, pixels } = studio(W, H), light = theme === "light" ? 1 : 0;
-  const ink = texture(0, 0, written(W, H)), draw = program(INK), blur = program(BLUR), finish = program(FINISH);
-  const a = target(W / 4, H / 4), b = target(W / 4, H / 4);
+  const { program, texture, target, pass, pixels } = studio(...settings.size), light = theme === "light" ? 1 : 0;
+  const { type, shapes } = alphabet(texture, CELL), [pen, label] = written().map((sheet) => texture(0, 0, sheet));
+  const match = program(MATCH), blur = program(BLUR), finish = program(FINISH), cells = target(COLS, ROWS), a = target(COLS * 2, ROWS * 4), b = target(COLS * 2, ROWS * 4);
   return (t) => {
-    pass(draw, a, { ink, t, light });
-    pass(blur, b, { image: a, step_: [1 / b.w, 0] });
-    pass(blur, a, { image: b, step_: [0, 1 / a.h] });
-    pass(finish, null, { ink, halo: a, page: PAGE[theme], t, light });
+    pass(match, cells, { pen, shapes, t, light });
+    pass(blur, b, { cells, image: cells, step_: [1 / b.w, 0], first: 1 });
+    pass(blur, a, { cells, image: b, step_: [0, 1 / a.h], first: 0 });
+    pass(finish, null, { cells, type, label, halo: a, page: PAGE[theme], light });
     return pixels();
   };
 }
 
-// First line in red, second in green, name in blue, so the light can follow each line although their loops overlap.
-function written(W, H) {
-  const sheet = new OffscreenCanvas(W * 2, H * 2), g = sheet.getContext("2d");
-  const write = (text, y, size, color) => { g.font = `${size}px Zapfino, cursive`; g.fillStyle = g.strokeStyle = color; g.fillText(text, W / 2, y * H); g.strokeText(text, W / 2, y * H); };
-  g.fillRect(0, 0, W * 2, H * 2);
-  g.scale(2, 2); g.textAlign = "center"; g.globalCompositeOperation = "lighter"; g.lineWidth = 0.8; g.lineJoin = "round";
-  g.font = "100px Zapfino, cursive";
-  const size = (100 * W * 0.92) / Math.max(...LINES.map((line) => g.measureText(line).width));
-  write(LINES[0], 0.36, size, "#f00"); write(LINES[1], 0.645, size, "#0f0"); write(NAME, 0.885, size * 0.58, "#00f");
-  return sheet;
+// The calligraphy, where one unit is the height of one character, and the name in plain type.
+function written() {
+  const k = 32, sheet = new OffscreenCanvas((COLS * k) / 2, ROWS * k), g = sheet.getContext("2d"), font = (size) => { g.font = `900 ${size}px "Snell Roundhand", cursive`; };
+  g.fillRect(0, 0, sheet.width, sheet.height);
+  g.scale(k, k); g.textAlign = "center"; g.fillStyle = "#fff"; font(10);
+  font((10 * COLS * 0.5 * 0.95) / Math.max(...LINES.map((line) => g.measureText(line).width)));
+  LINES.forEach((line, i) => g.fillText(line, COLS / 4, PITCH * (i + 0.86) - 0.5));
+  const label = new OffscreenCanvas(...settings.size), n = label.getContext("2d");
+  n.textAlign = "center"; n.fillStyle = "#fff"; n.font = "30px Menlo, monospace"; n.fillText(NAME, label.width / 2, label.height - 34);
+  return [sheet, label];
 }
 
-const LIGHT = `
-${GLSL}
-uniform sampler2D ink;uniform float t,light;
-// The first line, then the second, then a pause.
-vec3 gleam(float row){return comet(-1.+19.*t/.62-(uv.x+row)*7.,light);}
-float most(vec3 c){return max(c.r,max(c.g,c.b));}
+const GLEAM = `
+// Light runs along the lines, one after the other, then rests.
+vec3 gleam(float row,float x){return comet((-1.+${(LINES.length * 7 + 4).toFixed(1)}*t/.72)-(x+row)*7.,light);}
 `;
-const INK = `${LIGHT}
-void main(){vec3 a=texture(ink,uv).rgb,x=gleam(0.),y=gleam(1.);color=vec4(a.r*x*most(x)+a.g*y*most(y),1);}`;
-const BLUR = `uniform sampler2D image;uniform vec2 step_;void main(){vec3 s=vec3(0);float w=0.;for(int i=-9;i<=9;i++){float k=exp(-float(i*i)/28.);s+=texture(image,uv+step_*float(i)).rgb*k;w+=k;}color=vec4(s/w,1);}`;
-const FINISH = `${LIGHT}
-uniform sampler2D halo;uniform vec3 page;
+const MATCH = `
+uniform sampler2D pen;uniform float t,light;
+${GLSL}${PICK}${GLEAM}
 void main(){
-  vec3 a=texture(ink,uv).rgb;float all=sat(a.r+a.g+a.b);vec2 e=abs(uv-.5)*2.;float fade=pow(max(0.,1.-pow(e.x,6.)),1.5)*pow(max(0.,1.-pow(e.y,4.)),1.5);
-  vec3 film_=oil(.8,340.+uv.x*260.+uv.y*90.),rest=mix(vec3(.62,.60,.72)+.18*film_,vec3(.075,.06,.13)+.14*film_,light);
-  vec3 lit=a.r>=a.g?gleam(0.):gleam(1.);lit*=step(a.b,max(a.r,a.g));
-  vec3 pen=mix(rest*(1.-.35*step(max(a.r,a.g),a.b)*(1.-light)),lit*mix(1.5,.8,light),sat(most(lit)*1.4));
-  vec3 g=srgb(tone(texture(halo,uv).rgb*1.1*fade));float m=most(g);
-  vec3 back=light>.5?page*mix(vec3(1),m>0.?g/m:vec3(1),m*.35):1.-(1.-page)*(1.-g*.7);
-  color=vec4(mix(back,srgb(tone(pen*1.35)),all),1);
+  ivec2 id=ivec2(gl_FragCoord.xy);vec2 at=(vec2(id)+.5)/vec2(${COLS},${ROWS});float want[${GRID[0] * GRID[1]}],all=0.;
+  for(int i=0;i<${GRID[0] * GRID[1]};i++){want[i]=min(textureLod(pen,(vec2(id*ivec2(${GRID})+ivec2(i%${GRID[0]},i/${GRID[0]}))+.5)/vec2(${COLS * GRID[0]},${ROWS * GRID[1]}),1.5).r*1.05,1.);all+=want[i];}
+  int pick=all>.4?closest(want):0;
+  float row=floor((float(${ROWS}-id.y)-2.5)/${PITCH.toFixed(1)});vec3 lit=gleam(row,at.x);
+  float power=sat(max(lit.r,max(lit.g,lit.b))*1.3);
+  vec3 rest=light>.5?mix(vec3(.27,.15,.66),vec3(.72,.13,.44),at.x):srgb(mix(vec3(.62,.56,.95),vec3(1.,.66,.78),at.x));
+  vec3 bright=light>.5?.07+.83*pow(lit/max(max(lit.r,max(lit.g,lit.b)),1e-3),vec3(1.25)):srgb(tone(lit*2.2));
+  color=vec4(mix(rest,bright,power),float(pick)+(pick>0?.5*power*.98:0.));
+}`;
+const BLUR = `uniform sampler2D image,cells;uniform vec2 step_;uniform float first;
+void main(){vec3 s=vec3(0);float w=0.;for(int i=-10;i<=10;i++){float k=exp(-float(i*i)/34.);vec2 at=uv+step_*float(i);vec3 v;
+  if(first>.5){vec4 c=texelFetch(cells,clamp(ivec2(at*vec2(textureSize(cells,0))),ivec2(0),textureSize(cells,0)-1),0);v=c.a>=1.?c.rgb*(.05+2.*fract(c.a)):vec3(0);}else v=texture(image,at).rgb;
+  s+=v*k;w+=k;}color=vec4(s/w,1);}`;
+const FINISH = `uniform sampler2D cells,halo,label;uniform vec3 page;uniform float light;
+${GLSL}${stamp(CELL)}
+void main(){
+  vec4 c=texelFetch(cells,ivec2(gl_FragCoord.xy)/CELL,0);vec2 e=abs(uv-.5)*2.;float fade=pow(max(0.,1.-pow(e.x,6.)),1.5)*pow(max(0.,1.-pow(e.y,6.)),1.5);
+  vec3 g=srgb(tone(texture(halo,uv).rgb*vec3(.20,.12,.19)*fade));
+  vec3 back=light>.5?page:1.-(1.-page)*(1.-g*.8);
+  back=mix(back,light>.5?vec3(.38,.34,.48):vec3(.56,.52,.68),texelFetch(label,ivec2(gl_FragCoord.xy),0).a);
+  color=vec4(mix(back,c.rgb,stamp(int(c.a))),1);
 }`;
