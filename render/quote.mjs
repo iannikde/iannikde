@@ -1,59 +1,26 @@
-// The line above the scene: small, one character per cell, in the same type as the scene below it.
-import { studio, GLSL, PAGE } from "./gl.mjs";
+// The line above the scene: a still, small, one character per cell, in the same type as the scene below it.
+// White on GitHub's dark page, black on the light one, transparent around it. Render with --at 0.
+import { studio } from "./gl.mjs";
 import { stamp, alphabet } from "./ascii.mjs";
 
-const LINES = ["Und wenn du lange in einen Abgrund blickst,", "blickt der Abgrund auch in dich hinein."], NAME = "Friedrich Nietzsche";
+const LINES = [[1, "Und wenn du lange in einen Abgrund blickst,"], [3, "blickt der Abgrund auch in dich hinein."], [6, "Friedrich Nietzsche"]]; // row, words
 const COLS = 47, ROWS = 8, CELL = [22, 36]; // characters, and pixels per character: a little wider than the type, so the line can breathe
-const settings = { size: [COLS * CELL[0], ROWS * CELL[1]], seconds: 8, fps: 12, quality: 36, begin: 0.8 };
+const settings = { size: [COLS * CELL[0], ROWS * CELL[1]] };
 export default settings;
 
 export function start(theme) {
-  const { program, texture, target, pass, pixels } = studio(...settings.size), light = theme === "light" ? 1 : 0;
-  const { type } = alphabet(texture, CELL), text = texture(COLS, ROWS, typed());
-  const ink = program(INK), blur = program(BLUR), finish = program(FINISH), cells = target(COLS, ROWS), a = target(COLS * 2, ROWS * 4), b = target(COLS * 2, ROWS * 4);
-  return (t) => {
-    pass(ink, cells, { text, t, light });
-    pass(blur, b, { cells, image: cells, step_: [1 / b.w, 0], first: 1 });
-    pass(blur, a, { cells, image: b, step_: [0, 1 / a.h], first: 0 });
-    pass(finish, null, { cells, type, halo: a, page: PAGE[theme], light });
-    return pixels();
-  };
+  const { program, texture, pass, pixels } = studio(...settings.size), { type } = alphabet(texture, CELL), text = texture(COLS, ROWS, typed()), print = program(PRINT);
+  return () => { pass(print, null, { text, type, ink: theme === "light" ? 0 : 1 }); return pixels(); };
 }
 
-// For every cell: which character, and which line it belongs to. Bottom row first.
+// Which character sits in which cell, bottom row first.
 function typed() {
   const out = new Float32Array(COLS * ROWS * 4);
-  const write = (words, row, line) => [...words].forEach((letter, i) => out.set([letter.charCodeAt(0) - 32, line], ((ROWS - 1 - row) * COLS + (COLS - words.length) / 2 + i) * 4));
-  LINES.forEach((words, i) => write(words, 1 + 2 * i, i));
-  write(NAME, 6, LINES.length);
+  for (const [row, words] of LINES) [...words].forEach((letter, i) => { out[((ROWS - 1 - row) * COLS + (COLS - words.length) / 2 + i) * 4] = letter.charCodeAt(0) - 32; });
   return out;
 }
 
-const INK = `
-uniform sampler2D text;uniform float t,light;
-${GLSL}
-void main(){
-  ivec2 id=ivec2(gl_FragCoord.xy);vec2 cell=texelFetch(text,id,0).rg;int pick=int(cell.r);float x=(float(id.x)+.5)/${COLS}.;
-  bool name=cell.g>${LINES.length - 1}.5;
-  // Light runs along the lines, one after the other, then rests. Characters jump where it arrives.
-  float behind=name?-1.:-1.+${LINES.length * 7 + 4}.*t/.72-(x+cell.g)*7.;vec3 lit=comet(behind,light);
-  float power=sat(max(lit.r,max(lit.g,lit.b))*1.3);
-  if(pick>0&&behind>-.15&&behind<.3)pick=1+int(hash(vec2(id)+floor(t*96.+.5)*vec2(3.7,1.3))*93.);
-  vec3 rest=light>.5?mix(vec3(.27,.15,.66),vec3(.72,.13,.44),x):srgb(mix(vec3(.62,.56,.95),vec3(1.,.66,.78),x));
-  if(name)rest=mix(rest,light>.5?vec3(1):vec3(.05,.066,.09),light>.5?.2:.35); // the name steps back
-  vec3 bright=light>.5?.07+.83*pow(lit/max(max(lit.r,max(lit.g,lit.b)),1e-3),vec3(1.25)):srgb(tone(lit*2.2));
-  if(pick>0&&power>.25)pick+=95; // bold in the light
-  color=vec4(mix(rest,bright,power),float(pick)+(pick>0?.5*power*.98:0.));
-}`;
-const BLUR = `uniform sampler2D image,cells;uniform vec2 step_;uniform float first;
-void main(){vec3 s=vec3(0);float w=0.;for(int i=-10;i<=10;i++){float k=exp(-float(i*i)/34.);vec2 at=uv+step_*float(i);vec3 v;
-  if(first>.5){vec4 c=texelFetch(cells,clamp(ivec2(at*vec2(textureSize(cells,0))),ivec2(0),textureSize(cells,0)-1),0);v=c.a>=1.?c.rgb*2.*fract(c.a):vec3(0);}else v=texture(image,at).rgb;
-  s+=v*k;w+=k;}color=vec4(s/w,1);}`;
-const FINISH = `uniform sampler2D cells,halo;uniform vec3 page;uniform float light;
-${GLSL}${stamp(CELL)}
-void main(){
-  vec4 c=texelFetch(cells,ivec2(gl_FragCoord.xy)/CELL,0);vec2 e=abs(uv-.5)*2.;float fade=pow(max(0.,1.-pow(e.x,6.)),1.5)*pow(max(0.,1.-pow(e.y,6.)),1.5);
-  vec3 g=srgb(tone(texture(halo,uv).rgb*vec3(.20,.12,.19)*fade));
-  vec3 back=light>.5?page:1.-(1.-page)*(1.-g*.8);
-  color=vec4(mix(back,c.rgb,stamp(int(c.a))),1);
-}`;
+const PRINT = `
+uniform sampler2D text;uniform float ink;
+${stamp(CELL)}
+void main(){color=vec4(vec3(ink),stamp(int(texelFetch(text,ivec2(gl_FragCoord.xy)/CELL,0).r)));}`;

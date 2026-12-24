@@ -10,7 +10,7 @@ import { openChrome } from "./chrome.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [scene, theme, flag, at, still] = process.argv.slice(2);
-const { size, seconds, fps, quality = 30, begin = 0 } = (await import(`./${scene}.mjs`)).default;
+const { size, seconds = 1, fps = 1, quality = 30, begin = 0 } = (await import(`./${scene}.mjs`)).default;
 const [width, height] = size;
 const count = Math.round(seconds * fps);
 const times = flag === "--at" ? at.split(",").map(Number) : Array.from({ length: count }, (_, i) => (i / count + begin) % 1);
